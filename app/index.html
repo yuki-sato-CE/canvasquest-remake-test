@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html>
 <head>
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta charset="utf-8">
 <title>キャンバスクエスト</title>
 <style>
@@ -9,6 +8,9 @@ body { background:#000; color:#fff; margin:0; text-align:center; font-family:mon
 canvas { image-rendering:pixelated; width:768px; height:720px; max-width:100%; height:auto; margin-top:10px; border:4px solid #333; }
 #wrap { display:flex; justify-content:center; align-items:center; gap:20px; flex-wrap:wrap; margin-top:10px; }
 #wrap canvas { margin-top:0; }
+#screen { position:relative; width:768px; max-width:100%; border:4px solid #333; background:#000; line-height:0; }   /* 刷新版：canvas と HD-2D の場面（#hd）を重ねる */
+#screen canvas { position:relative; z-index:2; display:block; width:100%; height:auto; border:0; margin:0; }
+#screen #ui { position:absolute; left:0; top:0; z-index:3; width:100%; height:100%; image-rendering:auto; pointer-events:none; }   /* 刷新版：ウィンドウと文字（2倍の細かさ） */
 .side { width:190px; text-align:left; font-size:14px; color:#bbb; line-height:1.6; }
 .side h3 { font-size:14px; color:#fc0; margin:0 0 8px; letter-spacing:.1em; }
 .side dl { margin:0; }
@@ -27,7 +29,7 @@ canvas { image-rendering:pixelated; width:768px; height:720px; max-width:100%; h
 <dt>X / Esc</dt><dd>もどる</dd>
 </dl>
 </div>
-<canvas id="c" width="512" height="480"></canvas>
+<div id="screen"><canvas id="c" width="512" height="480"></canvas><canvas id="ui" width="1024" height="960"></canvas></div>
 <div class="side">
 <h3>おと</h3>
 <dl>
@@ -37,7 +39,8 @@ canvas { image-rendering:pixelated; width:768px; height:720px; max-width:100%; h
 </dl>
 </div>
 </div>
-
+<script src="battle.js"></script>
+<script src="hd2d.js"></script>
 <script>
 // キャンバスクエスト ver3.2
 // 2019/04 ver0.9 とりあえず動くようにした
@@ -842,6 +845,10 @@ var NAMECH = "＊あいうえおかきくけこさしすせそたちつてとな
 var NAME_COL = ["あいうえお", "かきくけこ", "さしすせそ", "たちつてと", "なにぬねの", "はひふへほ", "まみむめも", "やゆよ", "らりるれろ", "わをん", "がぎぐげご", "ざじずぜぞ", "だぢづでど", "ばびぶべぼ", "ぱぴぷぺぽ", "ぁぃぅぇぉ", "っゃゅょー"];
 
 function rnd(n) { return Math.floor(Math.random() * n); }
+// 見た目専用の乱数（刷新版 第3段階）。画面の揺れだけに使う。ゲームの乱数（Math.random）とは別の並びなので、
+// 揺れが何フレーム続いても、戦闘やあるく処理の乱数の回数と並びは変わらない
+var fxSeed = 0x2f6b1a3d;
+function fxRnd(n) { fxSeed ^= fxSeed << 13; fxSeed ^= fxSeed >>> 17; fxSeed ^= fxSeed << 5; return Math.floor(((fxSeed >>> 0) / 4294967296) * n); }
 
 // しつもん（こたえを えらぶ まで だしておく メッセージ）
 function ask(t) {
@@ -1934,11 +1941,7 @@ document.onkeydown = function (e) {
     }
   } else if (mode == "battle" && petAsk) {
     if (k == "ArrowUp" || k == "ArrowDown") { sel = 1 - sel; sfx("cur"); }
-    if (k == "A" || k == "B") {
-      petAsk = 0;
-      if (k == "A" && sel == 0) petJoin(ENEMY.indexOf(en));
-      else msg(en[0] + "は さっていった。");
-    }
+    if (k == "A" || k == "B") battleAnswer(k == "A" && sel == 0);   // battle.js
   } else if (mode == "battle" && bItem) {
     var bits2 = myItems();
     if (k == "ArrowUp") { isel = (isel + bits2.length - 1) % bits2.length; sfx("cur"); }
@@ -1947,31 +1950,7 @@ document.onkeydown = function (e) {
     if (k == "A") {
       sfx("ok");
       bItem = 0;
-      var bk = bits2[isel][2];
-      if (bk == "herb") {
-        herb--;
-        var h2 = 20 + rnd(8);
-        hp = hp + h2;
-        msg("やくそうを つかった。HPが " + h2 + " かいふくした。", "heal");
-        turnEnd();
-      }
-      if (bk == "zeitaku") {
-        zeitaku--;
-        var h3b = hp;
-        var h3 = 50 + rnd(16);
-        hp = hp + h3;
-        if (hp > mhp) hp = mhp;
-        msg("ぜいたくやくそうを つかった。HPが " + (hp - h3b) + " かいふくした。", "heal");
-        turnEnd();
-      }
-      if (bk == "kinoko" || bk == "seisui") msg("ここでは つかえない。");
-      if (bk == "dokukeshi") { dokukeshi--; poison = 0; msg("どくけしそうを つかった。どくが きえた。", "heal"); turnEnd(); }
-      if (bk == "mochi") { mochi--; var mb2 = mp; mp = mp + 20; if (mp > mmp) mp = mmp; msg("まほうのおもちを たべた。MPが " + (mp - mb2) + " かいふくした。", "heal"); turnEnd(); }   // 2021/07
-      if (bk == "bakudan") {   // 2021/07。しゅびを むしして 30
-        bakudan--; var bd = 25 + rnd(11); enHp = enHp - bd;
-        msg("ばくだんいしを なげた！", "", "flash"); msg(en[0] + "に " + bd + " のダメージ！", "hit", "shake");
-        if (enHp <= 0) win(); else turnEnd();
-      }
+      battleItem(bits2[isel][2]);   // battle.js
     }
   } else if (mode == "battle" && bSpell) {
     var bsp = mySpells();
@@ -1981,61 +1960,15 @@ document.onkeydown = function (e) {
     if (k == "A") {
       sfx("ok");
       bSpell = 0;
-      var bs = bsp[isel];
-      if (bs[3] == "return" || bs[3] == "mayoke") msg("ここでは つかえない。");
-      else if (mp < bs[1]) msg("MPが たりない。");
-      else {
-        mp = mp - bs[1];
-        msg(pname + "は " + bs[0] + "を となえた！");
-        if (bs[3] == "heal" || bs[3] == "healall") {
-          var hb3 = hp;
-          hp = bs[3] == "healall" ? mhp : hp + bs[4] + rnd(bs[5] - bs[4] + 1) + (chara == 1 ? 5 : 0);
-          if (hp > mhp) hp = mhp;
-          msg("HPが " + (hp - hb3) + " かいふくした。", "heal");
-          turnEnd();
-        }
-        if (bs[3] == "fire" && (en[0] == "はがねゼリー" || en[0] == "きんいろゼリー" || en[0] == "はぐれゼリー")) {
-          msg(en[0] + "には きかなかった！", "miss");
-          turnEnd();
-        }
-        else if (bs[3] == "fire" || bs[3] == "ice" || bs[3] == "bolt") {
-          var fd = bs[4] + rnd(bs[5] - bs[4] + 1);
-          if (WEAK[en[0]] == bs[3]) { fd = Math.floor(fd * 3 / 2); msg("こうかは ばつぐんだ！", "crit"); }   // じゃくてん（2021/09）
-          if (en[0] == "はがねゼリー" || en[0] == "きんいろゼリー" || en[0] == "はぐれゼリー") fd = 1;   // かたい ゼリーには 1 しか きかない（2020/08）
-          enHp = enHp - fd;
-          msg(en[0] + "に " + fd + " のダメージ！", "flame", "blink");
-          if (enHp <= 0) win();
-          else turnEnd();
-        }
-      }
+      battleSpell(bsp[isel]);   // battle.js
     }
   } else if (mode == "battle") {
     if (k == "ArrowUp") { sel = (sel + 3) % 4; sfx("cur"); }
     if (k == "ArrowDown") { sel = (sel + 1) % 4; sfx("cur"); }
-    if (k == "A" && asleep) { asleep = 0; msg(pname + "は ねむっている……"); turnEnd(); return; }   // ねむり（2021/09）
+    if (k == "A" && asleep) { battleSleep(); return; }   // ねむり（2021/09。battle.js）
     if (k == "A") {
       sfx("ok");
-      if (sel == 0) {
-        // たたかう
-        // ダメージ = こうげき - まもり (2019/04)
-        msg(pname + "の こうげき！");
-        var base = atkTotal() - (en[3] >> 1);
-        var d;
-        var crit = 0;
-        if (base < 1) d = rnd(2);
-        else d = (base * (256 + rnd(256))) >> 9;
-        if (rnd(acc == 6 ? 16 : chara == 0 ? 24 : 32) == 0) {   // ゆうかん は かいしんが でやすい。ごうけつのシール は 1/16
-          d = (atkTotal() * (256 + rnd(256))) >> 9;
-          crit = 1;
-          msg("かいしんの いちげき！", "crit", "critfx");
-        }
-        if (d < 1 && base >= 1) d = 1;
-        enHp = enHp - d;
-        if (d == 0) msg("ミス！ ダメージを あたえられない。", "miss");
-        else msg(en[0] + "に " + d + " のダメージ！", crit ? "" : "hit", d >= 20 ? "bigfx" : "blink");
-        if (enHp <= 0) { win(); }
-        else turnEnd();
-      }
+      if (sel == 0) battleAttack();   // たたかう（battle.js）
       if (sel == 1) {
         // じゅもん
         if (mySpells().length == 0) msg("まだ じゅもんを おぼえていない。");
@@ -2046,20 +1979,7 @@ document.onkeydown = function (e) {
         if (myItems().length == 0) msg("どうぐを もっていない。");
         else { bItem = 1; isel = 0; }
       }
-      if (sel == 3) {
-        // にげる（50%）
-        if (en[0] == "とうのぬし" || en[0] == "いにしえのりゅう") {
-          msg("にげられない！");
-          turnEnd();
-        } else if (Math.random() * agi * (chara == 2 ? 3 : 2) * (acc == 3 ? 2 : 1) > Math.random() * en[4]) {
-          msg("うまく にげきれた。", "run");
-          battleOver = 1;
-        } else {
-          msg("しかし まわりこまれてしまった！");
-          enemyAttack();
-          turnEnd();
-        }
-      }
+      if (sel == 3) battleRun();   // にげる（battle.js）
     }
   } else if (mode == "manual") {
     if (k == "ArrowRight" || k == "A") {
@@ -2322,209 +2242,6 @@ function drawGame() {
   g.fillStyle = "#aaa";
   var help = gs == 0 ? "Z はじめる　X やめる" : gs == 2 ? "Z つぎへ　X やめる" : game == "slot" ? "Z とめる" : game == "race" ? "まってね" : game == "poker" ? "←→ えらぶ　Z のこす／くばる" : "←→ えらぶ　Z けってい";
   g.fillText(help, 26, 436);
-}
-
-function startBattle(n) {
-  en = ENEMY[n];
-  enHp = en[1];
-  mode = "battle";
-  sel = 0;
-  battleOver = 0;
-  bItem = 0;
-  bSpell = 0;
-  enemyGone = 0;
-  enSleep = 0; petGuard = 0;
-  battleBg = MAPS[area].kind;
-  sfx("enc");
-  fxFlash = 8;
-  msg(en[0] + "が あらわれた！");
-}
-
-function turnEnd() {
-  if (battleOver) return;
-  petTurn();
-  enemyAttack();
-}
-
-// なかまの こうげき（プレイヤーと おなじ しき。かいしんは ない）
-function petTurn() {
-  if (battleOver || pet < 0 || petHp <= 0) return;
-  var pn = ENEMY[pet][0];
-  var sks = petSkills();
-  var use = sks.length > 0 && rnd(petMood ? 2 : 3) == 0 ? sks[rnd(sks.length)] : "";   // やくそうを あげると わざを つかいやすい
-  if (use && SKILL[use][0] == "heal" && hp * 2 >= mhp) use = "";   // かいふくは HPが はんぶん いかの とき だけ
-  var kind = use ? SKILL[use][0] : "atk", pw = use ? SKILL[use][1] : 1;
-  if (use) msg(pn + "の " + use + "！", "", kind == "pierce" ? "flash" : "");
-  else msg("なかまの " + pn + "の こうげき！");
-  if (kind == "heal") {
-    var h4 = (mhp >> 2) + rnd(mhp >> 2) + 1;
-    hp = hp + h4;
-    if (hp > mhp) hp = mhp;
-    msg(pname + "の HPが " + h4 + " かいふくした。");
-    return;
-  }
-  if (kind == "sleep") { enSleep = 1; msg(en[0] + "は うごけなくなった！"); return; }
-  if (kind == "guard") { petGuard = 3; msg(pn + "の しゅびが あがった！"); return; }
-  var base = kind == "pierce" ? petAtk() : petAtk() - (en[3] >> 1);
-  var d;
-  if (base < 1) d = rnd(2);
-  else d = (Math.floor(base * pw) * (256 + rnd(256))) >> 9;
-  if (d < 1 && base >= 1) d = 1;
-  enHp = enHp - d;
-  if (d == 0) msg("ミス！ ダメージを あたえられない。", "miss");
-  else msg(en[0] + "に " + d + " のダメージ！", "hit", "blink");
-  if (kind == "drain" && d > 0) { petHp = petHp + d; if (petHp > petMax()) petHp = petMax(); msg(pn + "の HPが " + d + " かいふくした。"); }
-  if (enHp <= 0) win();
-}
-
-// まものが なかまに なる（いなければ つれていく。いれば じいさんの ところへ）
-function petJoin(k) {
-  metBits = metBits | (1 << k);
-  if (pet < 0) { pet = k; petLv = 1; petExp = 0; petHp = petMax(); petReset(); msg(ENEMY[k][0] + "が なかまに なった！", "chest"); }
-  else if (stable.length < stableMax()) { stable.push({ k: k, lv: 1, exp: 0 }); msg(ENEMY[k][0] + "は モンスターじいさんの ところへ\nおくられた。"); }
-  else msg("あずかりじょが いっぱいで、\n" + ENEMY[k][0] + "は さっていった。");
-}
-
-function enemyAttack() {
-  if (battleOver) return;
-  if (petGuard > 0) petGuard--;
-  if (enSleep) { enSleep = 0; msg(en[0] + "は うごけない！"); return; }
-  if (en[0] == "きんいろゼリー" && rnd(3) == 0) {
-    msg("きんいろゼリーは にげだした！", "run");
-    battleOver = 1;
-    return;
-  }
-  if (en[0] == "はがねゼリー" && rnd(2) == 0) {
-    msg("はがねゼリーは にげだした！", "run");
-    battleOver = 1;
-    return;
-  }
-  if (en[0] == "はぐれゼリー" && rnd(3) != 0) {
-    msg("はぐれゼリーは にげだした！", "run");
-    battleOver = 1;
-    return;
-  }
-  if (en[0] == "こがねのきょじん" && rnd(4) == 0) {
-    msg("こがねのきょじんは にげだした！", "run");
-    battleOver = 1;
-    return;
-  }
-  if (en[0] == "いにしえのりゅう" && rnd(3) == 0) {
-    msg("いにしえのりゅうは はげしい ほのおを はいた！", "flame", "flash");
-    var bf = 30 + rnd(11);
-    if (shld == 3) bf = bf >> 1;   // まほうのたて（2021/07）
-    hp = hp - bf;
-    if (hp < 0) hp = 0;
-    msg(bf + " のダメージを うけた！", "hurt", "shake");
-  } else if (en[0] == "とうのぬし" && rnd(4) == 0) {
-    msg("とうのぬしは ほのおを はいた！", "flame", "flash");
-    var f = 20 + rnd(9);
-    if (shld == 3) f = f >> 1;   // まほうのたて（2021/07）
-    hp = hp - f;
-    if (hp < 0) hp = 0;
-    msg(f + " のダメージを うけた！", "hurt", "shake");
-  } else if (pet >= 0 && petHp > 0 && rnd(3) == 0) {
-    // 3かいに 1かいは なかまを ねらう
-    var pn = ENEMY[pet][0];
-    msg(en[0] + "の こうげき！");
-    var pb = en[2] - ((petDef() * (petGuard > 0 ? 2 : 1)) >> 1);
-    var pd;
-    if (pb < 1) pd = rnd(2);
-    else pd = (pb * (256 + rnd(256))) >> 9;
-    if (pd < 1 && pb >= 1) pd = 1;
-    petHp = petHp - pd;
-    if (petHp < 0) petHp = 0;
-    if (pd == 0) msg(pn + "は ミス！ ダメージを うけない。", "miss");
-    else msg(pn + "は " + pd + " のダメージを うけた！", "hurt", "shake");
-    if (petHp <= 0) msg(pn + "は たおれてしまった！");
-  } else {
-    msg(en[0] + "の こうげき！");
-    var base = en[2] - (defTotal() >> 1);   // がんこ は みのまもり +2
-    var d;
-    if (base < 1) d = rnd(2);
-    else d = (base * (256 + rnd(256))) >> 9;
-    if (d < 1 && base >= 1) d = 1;
-    hp = hp - d;
-    if (hp < 0) hp = 0;
-    if (d == 0) msg("ミス！ ダメージを うけない。", "miss");
-    else msg(d + " のダメージを うけた！", "hurt", "shake");
-    if (d > 0 && !poison && (en[0] == "どくバチ" || en[0] == "みどりへび") && rnd(4) == 0) { poison = 1; msg(pname + "は どくを うけた！", "hurt"); }   // 2021/09
-    if (d > 0 && (en[0] == "くらやみぎつね" || en[0] == "まほうつかい" || en[0] == "よるのまじん") && rnd(5) == 0) { asleep = 1; msg(pname + "は ねむってしまった！"); }
-  }
-  if (hp <= 0) {
-    msg(pname + "は ちからつきた…", "", "", "dead");
-    msg("きがつくと まちに もどっていた。");
-    gold = gold >> 1;
-    hp = mhp;
-    msg("ゴールドが はんぶんに なった。");
-    battleOver = 2;
-  }
-}
-
-function win() {
-  msg(en[0] + "を たおした！", "", "gone", "win");
-  petMood = 0;
-  if (en[0] == "とうのぬし") {
-    bossDead = 1; flags = flags & ~8;
-    msg("とうに ひかりが もどった。");
-    battleOver = 3;
-    return;
-  }
-  if (en[0] == "ミミック") chests = chests | (1 << mimicId);
-  if (en[0] == "うみへび" && (quest & 32)) quest = quest | 64;
-  if (en[0] == "ほこらのばんにん") { flags = flags | 4; msg("ほこらに しずけさが もどった。"); }
-  if (en[0] == "いにしえのりゅう") {
-    flags = flags | 2;
-    msg("いにしえのりゅうを うちたおした！\nその なは のちのよに かたりつがれる…");
-  }
-  var kk = ENEMY.indexOf(en);
-  kills[kk] = (kills[kk] || 0) + 1;
-  exp = exp + en[5];
-  if (exp > 65535) exp = 65535;
-  var gg = en[6];
-  if (EVENT_MODE == 1) gg = gg * 2;
-  if (acc == 5) gg = Math.floor(gg * 3 / 2);   // きんのシール（2021/07）
-  if (en[0] == "よるのおう") { flags = flags | 128; msg("よるのおうを たおした！\nよるの フィールドが すこし しずかに なった。", "chest"); }   // 2021/09
-  gold = (gold + gg) & 0xFFFF;
-  msg(en[5] + " ポイントの けいけんちを えた。");
-  msg(gg + " ゴールドを てにいれた。");
-  // レベルが あがったら HPも ぜんかいふく
-  while (lv < 15 && exp >= LV[lv + 1][4]) {
-    var om = mhp, oa = atk, od = def, og = agi, omp = mmp;
-    lv++;
-    mhp = LV[lv][0]; atk = LV[lv][1]; def = LV[lv][2]; agi = LV[lv][3];
-    mmp = MPLV[lv];
-    msg("レベルが " + lv + " に あがった！", "", "", "lvup");
-    if (mhp > om) msg("さいだいHPが " + (mhp - om) + " あがった。");
-    if (mmp > omp) msg("さいだいMPが " + (mmp - omp) + " あがった。");
-    if (atk > oa) msg("ちからが " + (atk - oa) + " あがった。");
-    if (def > od) msg("みのまもりが " + (def - od) + " あがった。");
-    if (agi > og) msg("すばやさが " + (agi - og) + " あがった。");
-    for (var si2 = 0; si2 < SPELLS.length; si2++) if (SPELLS[si2][2] == lv) msg(SPELLS[si2][0] + "を おぼえた！");
-  }
-  // なかまの けいけんち と レベル（2020/06）。たおれていると もらえない
-  if (pet >= 0 && petHp > 0) {
-    petExp = petExp + en[5];
-    var pmax = PETDATA[pet][0];
-    while (petLv < pmax && petExp >= petNeed(petLv + 1)) {
-      var oph = petMax(), opa = petAtk(), opd = petDef();
-      petLv++;
-      msg(ENEMY[pet][0] + "は レベル " + petLv + " に あがった！", "", "", "lvup");
-      if (petMax() > oph) msg("さいだいHPが " + (petMax() - oph) + " あがった。");
-      if (petAtk() > opa) msg("こうげきが " + (petAtk() - opa) + " あがった。");
-      if (petDef() > opd) msg("しゅびが " + (petDef() - opd) + " あがった。");
-      var pks = PETDATA[pet][5];
-      for (var pki = 0; pki < pks.length; pki++) if (pks[pki][1] == petLv) msg(ENEMY[pet][0] + "は " + pks[pki][0] + "を おぼえた！");
-    }
-  }
-  // なかまに なりたそう（PETDATA に ある まもの だけ。おなじ しゅるいは 1ぴき）
-  var kn = ENEMY.indexOf(en);
-  if (PETDATA[kn] && !havePet(kn) && rnd(chara == 5 ? 4 : 6) == 0) {   // ひとなつっこい は なつきやすい
-    petAsk = 1; sel = 0;
-    msg(en[0] + "は おきあがり なかまに なりたそうに\nこちらを みている。");
-    ask("なかまに しますか？");
-  }
-  battleOver = 1;
 }
 
 
@@ -3333,6 +3050,7 @@ function wrapText(t) {
 }
 
 function box(x, y, w, h) {
+  if (UI.g && g === UI.g) { uiBox(x, y, w, h); return; }   // 刷新版：新しい形のウィンドウ（hd2d.js）
   g.fillStyle = "#000";
   g.fillRect(x, y, w, h);
   g.strokeStyle = "#fff";
@@ -3639,12 +3357,29 @@ function drawTile(t, X, Y, kind) {
   }
 }
 
+// 刷新版：draw() の中で 描く先の g を #ui に差し替えることがあるので、終わったら（とちゅうで止まっても）もとの canvas に戻す
 function draw() {
+  var keep = g;
+  try { drawFrame(); } finally { g = keep; }
+}
+function drawFrame() {
   if (msgs.length > 0) { dispHp = msgs[0].hp; dispPh = msgs[0].ph; } else { dispHp = hp; dispPh = petHp; }
+  // 刷新版：地図の画面か。HD-2D で描く地図なら、地図は #hd の場面に描き、canvas は透明にしてウィンドウと文字だけを描く
+  var onMap = mode == "map" || mode == "cmd" || mode == "status" || mode == "shop" || mode == "inn" || mode == "item" || mode == "equip" || mode == "shopyes" || mode == "shopmenu" || mode == "sell" || mode == "spell" || mode == "yesno" || mode == "coinbuy" || mode == "prize" || mode == "stable" || mode == "stableout" || mode == "zukan" || mode == "arcade" || (mode == "slotsel" && slotFor == "save");
+  var hdOn = hd2dActive(onMap);
+  hd2dShow(hdOn);
+  var hdB = mode == "battle";   // 刷新版：戦闘の背景と敵は hd2d.js の場面（H-4）。canvas はウィンドウと文字だけ
+  hd2dBattleShow(hdB);
+  // 刷新版：HD-2D の地図と戦闘では、ウィンドウと文字を #ui（2倍の細かさ）に描く。カジノの床を歩いているときの窓も町と同じ形（13章）。
+  // スロットなどのゲーム画面（mode が game・mg）は地図でも戦闘でもないので、ここに入らず今の形のまま
+  // #c は前のフレームの終わりに もとの向きに戻っているので、消すだけにする（setTransform を呼ぶ回数を今と同じにするため）
+  var useUi = hdOn || hdB;
+  if (uiUse(useUi)) { g.resetTransform(); g.clearRect(0, 0, 512, 480); g = UI.g; }
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = "#000";
-  g.fillRect(0, 0, 512, 480);
-  if (fxShake > 0) g.setTransform(1, 0, 0, 1, rnd(9) - 4, rnd(9) - 4);
+  if (hdOn || hdB) g.clearRect(0, 0, 512, 480);
+  else { g.fillStyle = "#000"; g.fillRect(0, 0, 512, 480); }
+  var shX = 0, shY = 0;
+  if (fxShake > 0) { shX = fxRnd(9) - 4; shY = fxRnd(9) - 4; g.setTransform(1, 0, 0, 1, shX, shY); }   // 見た目専用の乱数（もとは rnd）
   g.font = "18px monospace";
   g.textBaseline = "top";
 
@@ -3709,12 +3444,13 @@ function draw() {
     g.fillText("なにも いれないと「ゆうしゃ」に なります", 70, 428);
   }
 
-  if (mode == "map" || mode == "cmd" || mode == "status" || mode == "shop" || mode == "inn" || mode == "item" || mode == "equip" || mode == "shopyes" || mode == "shopmenu" || mode == "sell" || mode == "spell" || mode == "yesno" || mode == "coinbuy" || mode == "prize" || mode == "stable" || mode == "stableout" || mode == "zukan" || mode == "arcade" || (mode == "slotsel" && slotFor == "save")) {
+  if (onMap) {
     var rows = MAPS[area].rows, kind = MAPS[area].kind;
     var W = rows[0].length, H = rows.length;
     var camX = W > 16 ? Math.max(0, Math.min(W - 16, px - 7)) : Math.floor((W - 16) / 2);
     var camY = H > 15 ? Math.max(0, Math.min(H - 15, py - 7)) : Math.floor((H - 15) / 2);
-    if (kind == "3d") {
+    if (hdOn) hd2dFrame(shX, shY);   // 刷新版：地図・宝箱・人・仲間・主人公・夜は hd2d.js
+    else if (kind == "3d") {
       var sp3 = [];
       for (var n3 = 0; n3 < NPC.length; n3++) if (npcOn(NPC[n3])) sp3.push({ x: NPC[n3].x, y: NPC[n3].y, pal: PAL[NPC[n3].c] });
       town3d.render(rows, px, py, dir, sp3, isNight());
@@ -3729,22 +3465,22 @@ function draw() {
     if (tmap && area == "field") { var tmx = (tmap.x - camX) * 32, tmy = (tmap.y - camY) * 32; g.fillStyle = "#e33"; g.fillRect(tmx + 8, tmy + 14, 16, 4); g.fillRect(tmx + 14, tmy + 8, 4, 16); }   // ×じるし（2021/09）
     for (var ci = 0; ci < CHEST.length; ci++) {
       var c = CHEST[ci];
-      if (c.m != area || kind == "3d") continue;
+      if (c.m != area || kind == "3d" || hdOn) continue;
       var cx = (c.x - camX) * 32, cy = (c.y - camY) * 32;
       if ((chests >> c.id) & 1) pixEdge(cx, cy, CHEST16_OPEN, { X: "#642", K: "#210" }, 2);   // 2021/05 もとの かたち＋りんかく
       else pixEdge(cx, cy, CHEST16, { X: "#a62", Y: "#fc3" }, 2);
     }
     for (var n = 0; n < NPC.length; n++) {
-      if (!npcOn(NPC[n]) || kind == "3d") continue;
+      if (!npcOn(NPC[n]) || kind == "3d" || hdOn) continue;
       if (NPC[n].mon !== undefined) { pix((NPC[n].x - camX) * 32 + 4, (NPC[n].y - camY) * 32 + 6, SHAPE[ENEMY[NPC[n].mon][7]], { X: ENEMY[NPC[n].mon][8], o: "#fff" }, 2); continue; }
       shadow((NPC[n].x - camX) * 32, (NPC[n].y - camY) * 32);
       person((NPC[n].x - camX) * 32, (NPC[n].y - camY) * 32, PAL[NPC[n].c], NPC[n].d || 0, NPC[n].walk ? (frame >> 4) & 1 : 0, NPC[n].s || 0);
     }
-    if (pet >= 0 && kind != "3d" && (petX != px || petY != py)) shadow((petX - camX) * 32, (petY - camY) * 32 - 4);
-    if (pet >= 0 && kind != "3d" && (petX != px || petY != py)) pix((petX - camX) * 32 + 4, (petY - camY) * 32 + 6, SHAPE[ENEMY[pet][7]], { X: ENEMY[pet][8], o: "#fff" }, 2);
-    if (kind != "3d") shadow((px - camX) * 32, (py - camY) * 32);
-    if (kind != "3d") person((px - camX) * 32, (py - camY) * 32, PAL[0], dir, walkFrame);
-    if (isNight() && kind != "3d") { g.fillStyle = "rgba(0, 0, 50, 0.5)"; g.fillRect(0, 0, 512, 480); }
+    if (pet >= 0 && kind != "3d" && !hdOn && (petX != px || petY != py)) shadow((petX - camX) * 32, (petY - camY) * 32 - 4);
+    if (pet >= 0 && kind != "3d" && !hdOn && (petX != px || petY != py)) pix((petX - camX) * 32 + 4, (petY - camY) * 32 + 6, SHAPE[ENEMY[pet][7]], { X: ENEMY[pet][8], o: "#fff" }, 2);
+    if (kind != "3d" && !hdOn) shadow((px - camX) * 32, (py - camY) * 32);
+    if (kind != "3d" && !hdOn) person((px - camX) * 32, (py - camY) * 32, PAL[0], dir, walkFrame);
+    if (isNight() && kind != "3d" && !hdOn) { g.fillStyle = "rgba(0, 0, 50, 0.5)"; g.fillRect(0, 0, 512, 480); }
     if (poison && kind != "3d") { g.fillStyle = "rgba(120, 0, 160, 0.22)"; g.fillRect(0, 0, 512, 480); }   // どく（2021/09）
     if (MAPS[area].theme == "dark") {
       g.fillStyle = "rgba(0, 0, 40, 0.55)"; g.fillRect(0, 0, 512, 480);
@@ -3944,6 +3680,8 @@ function draw() {
   }
 
   if (mode == "battle") {
+    if (hdB) hd2dBattle(shX, shY);   // 刷新版：背景（空・地面）・敵・点滅・消える は hd2d.js。わく（150,40）は描かない
+    else {
     box(150, 40, 320, 230);
     if (battleBg == "cave" || battleBg == "shrine") { g.fillStyle = "#211"; g.fillRect(158, 48, 304, 214); g.fillStyle = "#432"; for (var cl = 0; cl < 5; cl++) g.fillRect(170 + cl * 60, 60, 20, 8); }
     else if (battleBg == "tower") { g.fillStyle = "#213"; g.fillRect(158, 48, 304, 214); g.fillStyle = "#324"; for (var bl = 0; bl < 6; bl++) g.fillRect(158, 60 + bl * 36, 304, 3); }
@@ -3959,6 +3697,7 @@ function draw() {
     }
     if (isNight() && battleBg == "field") { g.fillStyle = "rgba(0,0,50,0.5)"; g.fillRect(158, 48, 304, 214); }   // よるの せんとう（2021/06）
     if (!enemyGone && !(fxBlink > 0 && (frame & 2))) pix(214, 72, SHAPE[en[7]], { X: en[8], o: "#fff" }, 16, 8);   // りんかくは 8px（2021/06）
+    }
     statusBox(8, 8);
     if (pet >= 0) {
       box(8, 146, 136, 72);
